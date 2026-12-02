@@ -8,6 +8,7 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 ## [Não lançado]
 
 ### Alterado
+- Docstring e comentários deixam de citar scripts e decisões de repositórios privados; o texto explica o porquê por si.
 - README: avisa que os adaptadores `rfb`, `pdet`, `rtn`, `datasus` e `tesouro-direto` estão congelados e lista os comandos que faltavam (`validate`, `compare`, `scaffold`, `tablespaces`, `maintenance`, `plugin remove`).
 - Testes: o arquivo de fixture é escolhido com `sorted()` e asserção de unicidade (`unico`, em `tests/_sidra_fixtures.py`), não o primeiro que o `glob` devolver.
 

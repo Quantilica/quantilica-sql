@@ -1,4 +1,4 @@
-"""QUANTILICA_DUCKDB_MEMORY/THREADS (de infra/lake-marts.sh) chegam à conexão."""
+"""As variáveis QUANTILICA_DUCKDB_MEMORY e _THREADS chegam à conexão do DuckDB."""
 
 from __future__ import annotations
 

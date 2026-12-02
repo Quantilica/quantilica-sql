@@ -159,8 +159,9 @@ def duckdb_env_settings(
 def apply_env_settings(conn: Any) -> None:
     """Aplica ``memory_limit``/``threads`` das variáveis de ambiente à conexão.
 
-    Sem as variáveis, não altera nada (defaults do DuckDB). É o leitor das
-    variáveis exportadas por ``infra/lake-marts.sh``.
+    Sem as variáveis, não altera nada (defaults do DuckDB). Quem agenda os marts
+    exporta ``QUANTILICA_DUCKDB_MEMORY`` e ``QUANTILICA_DUCKDB_THREADS`` para limitar
+    memória e threads do processo; esta função é a leitora delas.
     """
     memory, threads = duckdb_env_settings()
     if memory is not None:

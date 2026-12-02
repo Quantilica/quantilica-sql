@@ -1,6 +1,6 @@
 """Esquema dimensional do SIDRA (``ibge_sidra``): DDL idempotente e esquema antigo.
 
-Modelo estrela em formato longo (ADR de 25/11/2026):
+Modelo estrela em formato longo:
 
 * **fato** ``observacao``: uma linha por célula e versão (``valor`` numérico exato ou
   ``simbolo`` da fonte; ``ativo`` marca a única vigente de cada célula);
