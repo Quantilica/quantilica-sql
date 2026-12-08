@@ -8,7 +8,7 @@ import tempfile
 import time
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, LiteralString, cast
 
 import psycopg
 from psycopg import sql
@@ -22,7 +22,7 @@ from quantilica_sql.core.tracker import (
     record_loaded_file,
 )
 from quantilica_sql.core.txscope import commit_if_standalone
-from quantilica_sql.database import ensure_schema
+from quantilica_sql.database import ensure_schema, fetch_scalar
 
 logger = logging.getLogger("quantilica_sql.adapters.rfb")
 
@@ -216,7 +216,7 @@ class RfbAdapter(BaseSourceAdapter):
                 """,
                 (self.schema,),
             )
-            tables_count = cur.fetchone()[0]
+            tables_count = int(fetch_scalar(cur))
 
             query = sql.SQL(
                 """
@@ -256,7 +256,7 @@ class RfbAdapter(BaseSourceAdapter):
                         {", ".join(cols_def)}
                     ) PARTITION BY LIST (competencia){tb_clause};
                 """
-                cur.execute(ddl)
+                cur.execute(cast("LiteralString", ddl))
         commit_if_standalone(conn)
 
     def ensure_partition(
@@ -274,13 +274,19 @@ class RfbAdapter(BaseSourceAdapter):
 
         with conn.cursor() as cur:
             cur.execute(
-                f"CREATE TABLE IF NOT EXISTS {self.schema}.{part_name} "
-                f"PARTITION OF {self.schema}.{tbl} "
-                f"FOR VALUES IN ('{competencia}'){tb_clause};"
+                cast(
+                    "LiteralString",
+                    f"CREATE TABLE IF NOT EXISTS {self.schema}.{part_name} "
+                    f"PARTITION OF {self.schema}.{tbl} "
+                    f"FOR VALUES IN ('{competencia}'){tb_clause};",
+                )
             )
             cur.execute(
-                f"ALTER TABLE {self.schema}.{part_name} "
-                f"ALTER COLUMN competencia SET DEFAULT '{competencia}';"
+                cast(
+                    "LiteralString",
+                    f"ALTER TABLE {self.schema}.{part_name} "
+                    f"ALTER COLUMN competencia SET DEFAULT '{competencia}';",
+                )
             )
         commit_if_standalone(conn)
         return part_name
@@ -478,8 +484,7 @@ class RfbAdapter(BaseSourceAdapter):
                     delimiter=kwargs.get("delimiter", ";"),
                     null_value=kwargs.get("null_value", ""),
                 )
-        elif kwargs.get("rows"):
-            rows = kwargs.get("rows")
+        elif rows := kwargs.get("rows"):
             rows_loaded = copy_from_rows(
                 conn,
                 schema=self.schema,

@@ -7,7 +7,7 @@ Dentro de ``atomic_file_load`` (``core.atomic``) o COPY não commita e marca
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +36,7 @@ def _csv_copy_sql(
     quote: str,
     encoding: str,
     header: bool = False,
-) -> sql.Composable:
+) -> sql.Composed:
     hdr_clause = sql.SQL(", HEADER true") if header else sql.SQL("")
     return sql.SQL(
         """
@@ -102,7 +102,7 @@ def copy_from_rows(
     schema: str,
     table: str,
     columns: list[str],
-    rows: Iterable[Iterable[Any]],
+    rows: Iterable[Sequence[Any]],
 ) -> int:
     """Escreve um iterável de tuplas diretamente via COPY write_row nativo."""
     with tagged_copy_target(conn, schema, table, columns) as (sch, tbl, cols, result):

@@ -150,7 +150,7 @@ class BaseSourceAdapter(ABC):
             existing = {r[0].lower() for r in cur.fetchall()}
 
             if not existing:
-                cols_defs = [
+                cols_defs: list[sql.Composable] = [
                     sql.SQL("{} TEXT").format(sql.Identifier(c)) for c in norm_cols
                 ]
                 if add_source_col:

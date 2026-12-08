@@ -287,6 +287,7 @@ def _confere_classificacoes(
     for p in papeis:
         if (
             p.papel == CLASSIFICACAO
+            and p.classificacao is not None
             and metadados.classificacao(p.classificacao) is None
         ):
             raise SidraFonteError(

@@ -31,6 +31,7 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Database",
     "Topic :: Scientific/Engineering :: Information Analysis",
     "Typing :: Typed",
@@ -67,9 +68,14 @@ Issues = "https://github.com/Quantilica/quantilica-sql/issues"
 
 [dependency-groups]
 dev = [
+    "pyright>=1.1.400",
     "pytest>=8.0.0",
     "ruff>=0.9.0",
 ]
+
+[tool.pyright]
+typeCheckingMode = "basic"
+include = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

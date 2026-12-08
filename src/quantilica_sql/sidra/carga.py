@@ -34,7 +34,7 @@ import re
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, LiteralString, cast
 
 import psycopg
 import psycopg.errors
@@ -42,6 +42,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from quantilica_sql.core.tracker import record_loaded_file
+from quantilica_sql.database import fetch_scalar
 from quantilica_sql.sidra.erros import SidraFonteError
 from quantilica_sql.sidra.leitura import ArquivoSidra
 from quantilica_sql.sidra.metadados import Metadados
@@ -222,9 +223,12 @@ class Carregador:
         self._meta_pend.clear()
 
     def _exec(self, query: str | sql.Composable, params: Any = None) -> psycopg.Cursor:
-        if isinstance(query, str):
-            query = sql.SQL(query).format(s=self._s)
-        return self.conn.execute(query, params)
+        stmt: sql.Composable = (
+            sql.SQL(cast("LiteralString", query)).format(s=self._s)
+            if isinstance(query, str)
+            else query
+        )
+        return self.conn.execute(cast("sql.Composed", stmt), params)
 
     def _carregar_na_transacao(
         self,
@@ -506,13 +510,15 @@ class Carregador:
                 "SELECT id FROM {s}.periodo WHERE frequencia = %s AND codigo = %s",
                 (freq, cod),
             ).fetchone()
+            assert row is not None
             self._periodos.set((freq, cod), row[0])
-        per_id = {
-            cod: self._periodos.get(
+        per_id: dict[str, int] = {}
+        for cod in codigos:
+            pid = self._periodos.get(
                 (meta.periodos[cod].frequencia or _FREQ_DESCONHECIDA, cod)
             )
-            for cod in codigos
-        }
+            assert pid is not None
+            per_id[cod] = pid
 
         # séries
         distintas = lido.series
@@ -562,11 +568,16 @@ class Carregador:
                 (tid, [chaves[s] for s in novas]),
             ):
                 self._series.set((tid, chave), id_)
-        serie_id = {s: self._series.get((tid, chaves[s])) for s in distintas}
-        loc_id = {
-            loc: self._localidades.get((loc.nivel_codigo, loc.codigo))
-            for loc in lido.localidades
-        }
+        serie_id: dict[Any, int] = {}
+        for s in distintas:
+            sid = self._series.get((tid, chaves[s]))
+            assert sid is not None
+            serie_id[s] = sid
+        loc_id: dict[Any, int] = {}
+        for loc in lido.localidades:
+            lid = self._localidades.get((loc.nivel_codigo, loc.codigo))
+            assert lid is not None
+            loc_id[loc] = lid
         return serie_id, loc_id, per_id
 
     # ------------------------------------------------------------- versão
@@ -607,6 +618,7 @@ class Carregador:
                     periodo_ids,
                 ),
             ).fetchone()
+            assert novo is not None
             return novo[0], None
         vid, periodos_antigos = row
         self._exec(
@@ -642,11 +654,14 @@ class Carregador:
         diferente.
         """
         p = {"t": tid, "v": vid, "q": consulta}
-        ultima = self._exec(
-            "SELECT id FROM {s}.versao WHERE tabela_id = %(t)s AND consulta = %(q)s "
-            f"ORDER BY {_CHAVE} DESC, id DESC LIMIT 1",
-            p,
-        ).fetchone()[0]
+        ultima = fetch_scalar(
+            self._exec(
+                "SELECT id FROM {s}.versao "
+                "WHERE tabela_id = %(t)s AND consulta = %(q)s "
+                f"ORDER BY {_CHAVE} DESC, id DESC LIMIT 1",
+                p,
+            )
+        )
         eh_ultima = ultima == vid
         anterior = self._exec(
             "SELECT id, periodo_ids FROM {s}.versao WHERE tabela_id = %(t)s "
@@ -655,7 +670,6 @@ class Carregador:
             p,
         ).fetchone()
         substituiu = antiga is not None
-        afeta_anterior = anterior is not None and (eh_ultima or substituiu)
         inserir = (
             "INSERT INTO {s}.observacao (versao_id, tabela_id, serie_id, "
             "localidade_id, periodo_id, valor, simbolo, ativo) "
@@ -671,18 +685,24 @@ class Carregador:
         if eh_ultima and anterior is None and not substituiu:
             # caso comum: período novo. Sem versão da tabela com período em comum não
             # há célula a disputar; senão, sonda as ativas (índice único parcial)
-            colide = (
-                self._exec(
-                    "SELECT EXISTS (SELECT 1 FROM {s}.versao WHERE tabela_id = %s "
-                    "AND id <> %s AND periodo_ids && %s::int[])",
-                    (tid, vid, periodo_ids),
-                ).fetchone()[0]
-                and self._exec(
-                    f"SELECT EXISTS (SELECT 1 FROM pg_temp.{_STAGE} st "
-                    "JOIN {s}.observacao o ON o.serie_id = st.serie_id "
-                    "AND o.localidade_id = st.localidade_id "
-                    "AND o.periodo_id = st.periodo_id AND o.ativo)"
-                ).fetchone()[0]
+            colide = bool(
+                fetch_scalar(
+                    self._exec(
+                        "SELECT EXISTS (SELECT 1 FROM {s}.versao WHERE tabela_id = %s "
+                        "AND id <> %s AND periodo_ids && %s::int[])",
+                        (tid, vid, periodo_ids),
+                    ),
+                    False,
+                )
+                and fetch_scalar(
+                    self._exec(
+                        f"SELECT EXISTS (SELECT 1 FROM pg_temp.{_STAGE} st "
+                        "JOIN {s}.observacao o ON o.serie_id = st.serie_id "
+                        "AND o.localidade_id = st.localidade_id "
+                        "AND o.periodo_id = st.periodo_id AND o.ativo)"
+                    ),
+                    False,
+                )
             )
             if not colide:
                 self._exec(inserir, (vid, tid, True))
@@ -701,12 +721,13 @@ class Carregador:
                 f"FROM pg_temp.{_STAGE}"
             )
         if substituiu:
+            assert antiga is not None
             periodos.update(antiga)
             self._exec(
                 f"INSERT INTO {_AFET} SELECT serie_id, localidade_id, periodo_id "
                 f"FROM pg_temp.{_ORFAS}"
             )
-        if afeta_anterior:
+        if anterior is not None and (eh_ultima or substituiu):
             periodos.update(anterior[1] or [])
             self._exec(
                 f"INSERT INTO {_AFET} SELECT serie_id, localidade_id, periodo_id "
@@ -724,18 +745,24 @@ class Carregador:
             f"versao_id FROM pg_temp.{_CAND} "
             "ORDER BY serie_id, localidade_id, periodo_id, chave DESC, versao_id ASC"
         )
-        empates = self._exec(
-            f"SELECT count(*) FROM pg_temp.{_VENC} w "
-            f"JOIN pg_temp.{_CAND} cw ON cw.serie_id = w.serie_id "
-            "AND cw.localidade_id = w.localidade_id AND cw.periodo_id = w.periodo_id "
-            "AND cw.versao_id = w.versao_id "
-            f"JOIN pg_temp.{_CAND} cv ON cv.serie_id = w.serie_id "
-            "AND cv.localidade_id = w.localidade_id AND cv.periodo_id = w.periodo_id "
-            "AND cv.versao_id = %s AND cv.chave = cw.chave "
-            "WHERE w.versao_id <> %s AND (cv.valor IS DISTINCT FROM cw.valor "
-            "OR cv.simbolo IS DISTINCT FROM cw.simbolo)",
-            (vid, vid),
-        ).fetchone()[0]
+        empates = int(
+            fetch_scalar(
+                self._exec(
+                    f"SELECT count(*) FROM pg_temp.{_VENC} w "
+                    f"JOIN pg_temp.{_CAND} cw ON cw.serie_id = w.serie_id "
+                    "AND cw.localidade_id = w.localidade_id "
+                    "AND cw.periodo_id = w.periodo_id "
+                    "AND cw.versao_id = w.versao_id "
+                    f"JOIN pg_temp.{_CAND} cv ON cv.serie_id = w.serie_id "
+                    "AND cv.localidade_id = w.localidade_id "
+                    "AND cv.periodo_id = w.periodo_id "
+                    "AND cv.versao_id = %s AND cv.chave = cw.chave "
+                    "WHERE w.versao_id <> %s AND (cv.valor IS DISTINCT FROM cw.valor "
+                    "OR cv.simbolo IS DISTINCT FROM cw.simbolo)",
+                    (vid, vid),
+                )
+            )
+        )
         # primeiro desativa o que perdeu (libera o índice único), depois ativa
         self._exec(
             "UPDATE {s}.observacao o SET ativo = false "

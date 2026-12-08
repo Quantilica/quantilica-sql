@@ -6,7 +6,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, LiteralString, cast
 
 import psycopg
 from psycopg import sql
@@ -243,7 +243,9 @@ def load_query_into_table(
     ddl = sql.SQL("CREATE TABLE {} ({})").format(
         sql.Identifier(schema, table),
         sql.SQL(", ").join(
-            sql.SQL("{} {}").format(sql.Identifier(name), sql.SQL(typ))
+            sql.SQL("{} {}").format(
+                sql.Identifier(name), sql.SQL(cast("LiteralString", typ))
+            )
             for name, typ in columns
         ),
     )

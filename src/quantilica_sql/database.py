@@ -70,6 +70,12 @@ def ensure_schema(conn: psycopg.Connection, schema_name: str) -> None:
     commit_if_standalone(conn)
 
 
+def fetch_scalar(cur: psycopg.Cursor, default: Any = 0) -> Any:
+    """Retorna a primeira coluna de ``cur.fetchone()`` ou ``default`` se vazio."""
+    row = cur.fetchone()
+    return row[0] if row is not None else default
+
+
 @contextlib.contextmanager
 def pg_advisory_lock(
     conn: psycopg.Connection, lock_name: str
@@ -80,7 +86,7 @@ def pg_advisory_lock(
     try:
         with conn.cursor() as cur:
             cur.execute("SELECT pg_try_advisory_lock(%s);", (lock_id,))
-            acquired = bool(cur.fetchone()[0])
+            acquired = bool(fetch_scalar(cur, False))
         yield acquired
     finally:
         if acquired:

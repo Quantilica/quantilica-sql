@@ -14,7 +14,7 @@ from psycopg import sql
 from quantilica_sql.adapters.base import BaseSourceAdapter
 from quantilica_sql.core.atomic import file_sha256
 from quantilica_sql.core.copy_stream import copy_from_file
-from quantilica_sql.database import ensure_schema
+from quantilica_sql.database import ensure_schema, fetch_scalar
 
 logger = logging.getLogger("quantilica_sql.adapters.datasus")
 
@@ -45,7 +45,7 @@ class DatasusAdapter(BaseSourceAdapter):
                 """,
                 (self.schema,),
             )
-            tables_count = cur.fetchone()[0]
+            tables_count = int(fetch_scalar(cur))
 
             files_count = 0
             total_rows = 0
@@ -58,7 +58,7 @@ class DatasusAdapter(BaseSourceAdapter):
                 """,
                 (self.schema,),
             )
-            if cur.fetchone()[0]:
+            if fetch_scalar(cur, False):
                 cur.execute(
                     sql.SQL(
                         "SELECT count(*), coalesce(sum(linhas), 0) "

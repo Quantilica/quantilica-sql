@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 import psycopg
 from psycopg import sql
 
+from quantilica_sql.database import fetch_scalar
+
 
 @dataclass
 class TableDiff:
@@ -56,7 +58,7 @@ def _count(conn: psycopg.Connection, schema: str, table: str) -> int:
         cur.execute(
             sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(schema, table))
         )
-        return cur.fetchone()[0]
+        return int(fetch_scalar(cur))
 
 
 def _except_count(
@@ -72,7 +74,7 @@ def _except_count(
     )
     with conn.cursor() as cur:
         cur.execute(query)
-        return cur.fetchone()[0]
+        return int(fetch_scalar(cur))
 
 
 def compare_schemas(

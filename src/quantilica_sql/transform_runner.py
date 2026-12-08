@@ -6,12 +6,12 @@ import logging
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, LiteralString, cast
 
 import psycopg
 from psycopg import sql
 
-from quantilica_sql.database import create_schema_if_missing
+from quantilica_sql.database import create_schema_if_missing, fetch_scalar
 from quantilica_sql.validator import PipelineValidator
 
 logger = logging.getLogger("quantilica_sql.transform_runner")
@@ -95,7 +95,7 @@ def _dependent_views(
     explícito para o dado não sumir em silêncio.
     """
     cur.execute("SELECT to_regclass(%s)::oid", (f"{_quote(schema)}.{_quote(name)}",))
-    root = cur.fetchone()[0]
+    root = fetch_scalar(cur, None)
     found: dict[int, tuple[str, str]] = {}
     frontier = [root]
     while frontier:
@@ -132,7 +132,8 @@ def _dependent_views(
     views = []
     for oid in ordered:
         cur.execute("SELECT pg_get_viewdef(%s::oid, true)", (oid,))
-        views.append(_DependentView(oid, *found[oid], cur.fetchone()[0]))
+        viewdef = fetch_scalar(cur, "")
+        views.append(_DependentView(oid, *found[oid], viewdef))
     return views
 
 
@@ -341,7 +342,9 @@ class TransformRunner:
         )
         if exists:
             drop = _DROP_KIND.get(kind, "TABLE")
-            cur.execute(sql.SQL("DROP {} {}").format(sql.SQL(drop), old))
+            cur.execute(
+                sql.SQL("DROP {} {}").format(sql.SQL(cast("LiteralString", drop)), old)
+            )
         if spec.primary_key:
             cur.execute(
                 sql.SQL("ALTER INDEX {} RENAME TO {}").format(

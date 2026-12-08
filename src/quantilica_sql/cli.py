@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, cast
 
 import typer
 from rich.console import Console
@@ -17,7 +17,7 @@ from quantilica_sql.core.tablespaces import list_tablespaces
 from quantilica_sql.database import get_connection, inspect_schemas
 from quantilica_sql.plugin_manager import PluginManager
 from quantilica_sql.runner import run_pipeline
-from quantilica_sql.scaffold import scaffold_catalog, scaffold_pipeline
+from quantilica_sql.scaffold import PipelineType, scaffold_catalog, scaffold_pipeline
 from quantilica_sql.validator import PipelineValidator
 from quantilica_sql.vigente import (
     ViewUnavailableError,
@@ -524,7 +524,7 @@ def cmd_scaffold(
     else:
         console.print(f"[cyan]Criando pipeline ({type}):[/cyan] {name}")
         try:
-            path = scaffold_pipeline(target_dir, name, type)
+            path = scaffold_pipeline(target_dir, name, cast("PipelineType", type))
             console.print(f"[green]Pipeline criado em:[/green] {path}")
         except ValueError as exc:
             console.print(f"[red]Erro de validação:[/red] {exc}")

@@ -20,7 +20,7 @@ from quantilica_sql.core.tracker import (
     record_loaded_file,
 )
 from quantilica_sql.core.txscope import commit_if_standalone
-from quantilica_sql.database import ensure_schema
+from quantilica_sql.database import ensure_schema, fetch_scalar
 
 logger = logging.getLogger("quantilica_sql.adapters.pdet")
 
@@ -53,11 +53,16 @@ def _ensure_table(
             """,
             (schema, table),
         )
-        exists = cur.fetchone()[0]
+        exists = bool(fetch_scalar(cur, False))
         if not exists and columns:
-            cols_sql = ", ".join(f'"{c}" TEXT' for c in columns)
             cur.execute(
-                f'CREATE TABLE IF NOT EXISTS "{schema}"."{table}" ({cols_sql});'
+                sql.SQL("CREATE TABLE IF NOT EXISTS {}.{} ({});").format(
+                    sql.Identifier(schema),
+                    sql.Identifier(table),
+                    sql.SQL(", ").join(
+                        sql.SQL("{} TEXT").format(sql.Identifier(c)) for c in columns
+                    ),
+                )
             )
     commit_if_standalone(conn)
 
@@ -202,8 +207,7 @@ class PdetAdapter(BaseSourceAdapter):
                 delimiter=delimiter,
                 null_value=null_val,
             )
-        elif kwargs.get("rows"):
-            rows = kwargs.get("rows")
+        elif rows := kwargs.get("rows"):
             if columns is None:
                 columns = _get_table_columns(conn, self.schema, table)
             if columns:

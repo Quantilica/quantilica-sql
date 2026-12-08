@@ -42,7 +42,7 @@ from quantilica_sql.core.tracker import (
     record_loaded_file,
 )
 from quantilica_sql.core.txscope import commit_if_standalone
-from quantilica_sql.database import ensure_schema
+from quantilica_sql.database import ensure_schema, fetch_scalar
 
 logger = logging.getLogger("quantilica_sql.adapters.bcb")
 
@@ -145,24 +145,24 @@ class BcbAdapter(BaseSourceAdapter):
                 """,
                 (self.schema,),
             )
-            series_data_exists = cur.fetchone()[0]
+            series_data_exists = bool(fetch_scalar(cur, False))
             ativas = revisadas = distintas = 0
             if series_data_exists:
                 tabela = sql.Identifier(self.schema, "series_data")
                 cur.execute(
                     sql.SQL("SELECT count(*) FROM {} WHERE ativo;").format(tabela)
                 )
-                ativas = cur.fetchone()[0]
+                ativas = int(fetch_scalar(cur))
                 cur.execute(
                     sql.SQL("SELECT count(*) FROM {} WHERE NOT ativo;").format(tabela)
                 )
-                revisadas = cur.fetchone()[0]
+                revisadas = int(fetch_scalar(cur))
                 cur.execute(
                     sql.SQL(
                         "SELECT count(*) FROM (SELECT DISTINCT series_id FROM {}) s;"
                     ).format(tabela)
                 )
-                distintas = cur.fetchone()[0]
+                distintas = int(fetch_scalar(cur))
 
             cur.execute(
                 sql.SQL("SELECT count(*) FROM {} WHERE dataset = %s;").format(
@@ -170,7 +170,7 @@ class BcbAdapter(BaseSourceAdapter):
                 ),
                 (DATASET_METADADOS,),
             )
-            metadados_carregados = cur.fetchone()[0]
+            metadados_carregados = int(fetch_scalar(cur))
 
             metadados = sem_metadado = metadado_sem_dados = 0
             ids_sem_metadado: list[int] = []
@@ -178,10 +178,10 @@ class BcbAdapter(BaseSourceAdapter):
                 "SELECT to_regclass(%s) IS NOT NULL;",
                 (f'"{self.schema}".series_metadata',),
             )
-            if cur.fetchone()[0]:
+            if fetch_scalar(cur, False):
                 meta = sql.Identifier(self.schema, "series_metadata")
                 cur.execute(sql.SQL("SELECT count(*) FROM {};").format(meta))
-                metadados = cur.fetchone()[0]
+                metadados = int(fetch_scalar(cur))
                 if series_data_exists:
                     dados = sql.Identifier(self.schema, "series_data")
                     cur.execute(
@@ -200,7 +200,7 @@ class BcbAdapter(BaseSourceAdapter):
                             "(SELECT 1 FROM {dados} d WHERE d.series_id = m.series_id);"
                         ).format(dados=dados, meta=meta)
                     )
-                    metadado_sem_dados = cur.fetchone()[0]
+                    metadado_sem_dados = int(fetch_scalar(cur))
                 else:
                     metadado_sem_dados = metadados
             elif series_data_exists:

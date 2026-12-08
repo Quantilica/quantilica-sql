@@ -25,7 +25,7 @@ Exige PostgreSQL 12+ (colunas geradas ``STORED``).
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, LiteralString, cast
 
 import psycopg
 from psycopg import sql
@@ -435,8 +435,8 @@ def criar_esquema(
     _conferir_objetos_alheios(conn, schema)
     ident = sql.Identifier(schema)
     with conn.cursor() as cur:
-        cur.execute(sql.SQL(_DDL_TABELAS).format(s=ident))
-        cur.execute(sql.SQL(_DDL_VIEWS).format(s=ident))
+        cur.execute(sql.SQL(cast("LiteralString", _DDL_TABELAS)).format(s=ident))
+        cur.execute(sql.SQL(cast("LiteralString", _DDL_VIEWS)).format(s=ident))
         cur.execute(
             sql.SQL("COMMENT ON TABLE {} IS {}").format(
                 sql.Identifier(schema, "tabela"), sql.Literal(_MARCA)

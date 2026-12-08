@@ -15,7 +15,7 @@ from psycopg import sql
 
 from quantilica_sql.adapters.base import BaseSourceAdapter
 from quantilica_sql.core.txscope import commit_if_standalone
-from quantilica_sql.database import ensure_schema
+from quantilica_sql.database import ensure_schema, fetch_scalar
 
 logger = logging.getLogger("quantilica_sql.adapters.inmet")
 
@@ -41,7 +41,7 @@ class InmetAdapter(BaseSourceAdapter):
                 """,
                 (self.schema,),
             )
-            tables_count = cur.fetchone()[0]
+            tables_count = int(fetch_scalar(cur))
 
             files_count = 0
             total_rows = 0
@@ -54,7 +54,7 @@ class InmetAdapter(BaseSourceAdapter):
                 """,
                 (self.schema,),
             )
-            if cur.fetchone()[0]:
+            if fetch_scalar(cur, False):
                 cur.execute(
                     sql.SQL(
                         "SELECT count(*), coalesce(sum(linhas), 0) "
