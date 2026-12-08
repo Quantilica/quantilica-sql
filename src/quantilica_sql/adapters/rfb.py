@@ -400,7 +400,10 @@ class RfbAdapter(BaseSourceAdapter):
             if source_path.suffix.lower() == ".zip":
                 try:
                     import polars as pl
-                    from rfb_cnpj_fetcher.reader import LAYOUTS, _read_text_frame
+                    from rfb_cnpj_fetcher.reader import (  # pyright: ignore[reportMissingImports]
+                        LAYOUTS,
+                        _read_text_frame,
+                    )
 
                     frame = _read_text_frame(source_path, LAYOUTS[table_name])
                     frame = frame.with_columns(
