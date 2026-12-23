@@ -85,17 +85,46 @@ addopts = ["-p", "no:cacheprovider"]
 line-length = 88
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B"]
+select = ["E", "F", "I", "UP", "B", "C901", "PLR0915", "PLR0912", "PLR0913"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.ruff.lint.pylint]
+max-args = 8
+max-branches = 20
+max-statements = 80
 
 [tool.ruff.lint.per-file-ignores]
 # typer.Option()/typer.Argument() como default
-"src/quantilica_sql/cli.py" = ["B008"]
+"src/quantilica_sql/cli.py" = ["B008", "PLR0913"]
 # nomes longos de arquivos reais do bruto
 "tests/_sidra_fixtures.py" = ["E501"]
 # SQL de teste em linhas longas
 "tests/test_sidra_esquema.py" = ["E501"]
 "tests/test_sidra_carga.py" = ["E501"]
 "tests/test_sidra_vigencia.py" = ["E501"]
+# >>> teto de complexidade (gerado por infra/ruff_teto.py; não editar à mão)
+# Lista congelada em 23/12/2026: cada arquivo abaixo já violava, nesse dia, a(s) regra(s)
+# listada(s); os limites estão em [lint.mccabe] e [lint.pylint]. A lista só pode diminuir:
+# ao dividir a função, tire a regra do arquivo (ou rode `python infra/ruff_teto.py --apply`
+# de novo). Arquivo novo não entra: se violar, divida a função.
+"src/quantilica_sql/adapters/_entrada.py" = ["PLR0913"]
+"src/quantilica_sql/adapters/anac.py" = ["C901"]
+"src/quantilica_sql/adapters/anp.py" = ["C901"]
+"src/quantilica_sql/adapters/bcb.py" = ["C901", "PLR0912"]
+"src/quantilica_sql/adapters/comex.py" = ["C901", "PLR0912"]
+"src/quantilica_sql/adapters/cvm.py" = ["C901", "PLR0912"]
+"src/quantilica_sql/adapters/datasus.py" = ["C901"]
+"src/quantilica_sql/adapters/inep.py" = ["C901", "PLR0912"]
+"src/quantilica_sql/adapters/rfb.py" = ["C901", "PLR0915", "PLR0912"]
+"src/quantilica_sql/adapters/rtn.py" = ["C901"]
+"src/quantilica_sql/adapters/tesouro_direto.py" = ["C901", "PLR0912"]
+"src/quantilica_sql/core/copy_stream.py" = ["PLR0913"]
+"src/quantilica_sql/sidra/papeis.py" = ["C901"]
+"src/quantilica_sql/validator.py" = ["C901", "PLR0912"]
+"tests/conftest.py" = ["PLR0913"]
+# <<< teto de complexidade
 
 [tool.uv]
 required-version = ">=0.9"
