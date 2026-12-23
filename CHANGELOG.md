@@ -7,6 +7,9 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Não lançado]
 
+### Corrigido
+- **BCB SGS: ponto de data ou valor inválido deixa de sumir em silêncio.** O adaptador `bcb` conta os pontos que não consegue ler (data ilegível ou ausente, valor preenchido que não se interpreta, item sem forma de ponto), avisa por arquivo com a contagem e exemplos, grava `descartados` nos metadados do ledger, expõe a soma em `BcbAdapter.descartados` e a CLI a informa ao final. Se mais de 1% dos pontos de um arquivo forem inválidos (`max_invalidos=` no `load` muda o limite), o arquivo é recusado antes de tocar o banco e o ledger; `--force` carrega sem os inválidos. Antes, o valor ilegível virava `NULL` (e podia desativar o valor bom de uma carga anterior na revisão); agora o ponto não entra. `1.234,56` e `1,234.56` passam a ser lidos como 1234.56, em vez de virarem `NULL`.
+
 ### Alterado
 - Docstring e comentários deixam de citar scripts e decisões de repositórios privados; o texto explica o porquê por si.
 - README: avisa que os adaptadores `rfb`, `pdet`, `rtn`, `datasus` e `tesouro-direto` estão congelados e lista os comandos que faltavam (`validate`, `compare`, `scaffold`, `tablespaces`, `maintenance`, `plugin remove`).

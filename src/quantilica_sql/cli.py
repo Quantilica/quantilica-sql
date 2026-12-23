@@ -174,6 +174,12 @@ def cmd_load(
             console.print(
                 f"[green]Carga concluída![/green] {rows:,} linhas processadas."
             )
+            descartados = getattr(adapter, "descartados", 0)
+            if descartados:
+                console.print(
+                    f"[yellow]{descartados:,} ponto(s) com data ou valor inválido "
+                    "não foram carregados (detalhes nos avisos acima).[/yellow]"
+                )
     except Exception as exc:
         console.print(f"[red]Falha na carga do domínio '{domain}':[/red] {exc}")
         raise typer.Exit(code=1) from exc

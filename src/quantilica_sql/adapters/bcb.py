@@ -52,6 +52,12 @@ _RE_ARQUIVO_DE_DADOS = re.compile(r"^series_(\d+)(?:@[0-9T]+)?\.json$")
 _STAGING = "_qsql_bcb_stg"
 _COLUNAS = ["series_id", "date", "date_end", "value", "ativo"]
 
+# Fração de pontos inválidos (data ou valor ilegível) de um arquivo acima da qual a
+# carga dele é recusada; ``max_invalidos=`` no ``load`` troca o limite e ``--force``
+# carrega assim mesmo.
+MAX_INVALIDOS = 0.01
+_EXEMPLOS_INVALIDOS = 3
+
 
 def _id_da_serie(path: Path) -> str | None:
     """Id da série pelo nome do arquivo (``series_<id>@...json``)."""
@@ -100,15 +106,37 @@ def _parse_bcb_value(value: Any) -> Decimal | None:
         return None
     if isinstance(value, Decimal):
         return value
-    s = str(value).strip().replace(",", ".")
+    s = str(value).strip()
+    if "," in s and "." in s:
+        # O último separador é o decimal; o outro é milhar (``1.234,56``, ``1,234.56``).
+        if s.rfind(",") > s.rfind("."):
+            s = s.replace(".", "").replace(",", ".")
+        else:
+            s = s.replace(",", "")
+    else:
+        s = s.replace(",", ".")
     try:
         return Decimal(s)
     except (InvalidOperation, ValueError):
         return None
 
 
+def _valor_ilegivel(bruto: Any, lido: Decimal | None) -> bool:
+    """O valor veio preenchido e não se interpreta (vazio e ``None`` são nulos)."""
+    return lido is None and bruto is not None and str(bruto).strip() != ""
+
+
 class BcbAdapter(BaseSourceAdapter):
-    """Adaptador de carga para séries temporais do BCB SGS."""
+    """Adaptador de carga para séries temporais do BCB SGS.
+
+    Ponto de data ou valor ilegível não é carregado, mas também não some em silêncio:
+    cada arquivo avisa a contagem e exemplos, o ledger guarda ``descartados`` e
+    :attr:`descartados` soma o que o adaptador descartou desde que foi criado (a CLI
+    cria um por execução). Acima de :data:`MAX_INVALIDOS` dos pontos do arquivo, a
+    carga dele é recusada.
+    """
+
+    descartados: int = 0
 
     @property
     def domain(self) -> str:
@@ -486,6 +514,7 @@ class BcbAdapter(BaseSourceAdapter):
             source_path.name if source_path else f"series_{series_id_str}.json"
         )
         force = bool(kwargs.get("force"))
+        max_invalidos = float(kwargs.get("max_invalidos", MAX_INVALIDOS))
 
         digest: str | None = None
         if source_path is not None and Path(source_path).is_file():
@@ -538,6 +567,7 @@ class BcbAdapter(BaseSourceAdapter):
 
         raw_items = raw_items or []
         formatted_rows: list[tuple[Any, ...]] = []
+        invalidos: list[Any] = []
         for item in raw_items:
             if isinstance(item, (list, tuple)):
                 if len(item) == 5:
@@ -545,25 +575,43 @@ class BcbAdapter(BaseSourceAdapter):
                 elif len(item) == 3:
                     dt_val = _parse_bcb_date(item[1])
                     val = _parse_bcb_value(item[2])
-                    if dt_val:
+                    if dt_val and not _valor_ilegivel(item[2], val):
                         formatted_rows.append((int(item[0]), dt_val, None, val, True))
+                    else:
+                        invalidos.append(item)
                 elif len(item) == 2:
                     dt_val = _parse_bcb_date(item[0])
                     val = _parse_bcb_value(item[1])
-                    if dt_val:
+                    if dt_val and not _valor_ilegivel(item[1], val):
                         formatted_rows.append((int(series_id), dt_val, None, val, True))
+                    else:
+                        invalidos.append(item)
+                else:
+                    invalidos.append(item)
             elif isinstance(item, dict):
                 dt_val = _parse_bcb_date(_primeiro_nao_nulo(item, "date", "data"))
-                if not dt_val:
-                    continue
                 # ``0`` é um valor (a Selic meta pode ser 0): só None é ausência.
-                val = _parse_bcb_value(_primeiro_nao_nulo(item, "value", "valor"))
+                bruto = _primeiro_nao_nulo(item, "value", "valor")
+                val = _parse_bcb_value(bruto)
+                if not dt_val or _valor_ilegivel(bruto, val):
+                    invalidos.append(item)
+                    continue
                 raw_end = _primeiro_nao_nulo(item, "date_end", "data_fim")
                 dt_end = _parse_bcb_date(raw_end) if raw_end else None
                 s_id = int(item.get("series_id", series_id))
                 ativo = bool(item.get("ativo", True))
                 formatted_rows.append((s_id, dt_val, dt_end, val, ativo))
+            else:
+                invalidos.append(item)
 
+        self._conferir_invalidos(
+            filename,
+            invalidos,
+            len(formatted_rows) + len(invalidos),
+            max_invalidos,
+            force,
+        )
+        self.descartados += len(invalidos)
         formatted_rows = self._sem_repeticao(formatted_rows, filename)
 
         with self.atomic_file(
@@ -582,7 +630,11 @@ class BcbAdapter(BaseSourceAdapter):
                 dataset=self.domain,
                 rows_loaded=rows_loaded,
                 particao=series_id_str,
-                metadata={"series_id": int(series_id), "revisadas": revisadas},
+                metadata={
+                    "series_id": int(series_id),
+                    "revisadas": revisadas,
+                    "descartados": len(invalidos),
+                },
             )
         if revisadas:
             logger.info(
@@ -593,6 +645,34 @@ class BcbAdapter(BaseSourceAdapter):
                 rows_loaded,
             )
         return rows_loaded
+
+    @staticmethod
+    def _conferir_invalidos(
+        filename: str,
+        invalidos: list[Any],
+        total: int,
+        max_invalidos: float,
+        force: bool,
+    ) -> None:
+        """Avisa dos pontos descartados e recusa o arquivo que passa do limite."""
+        if not invalidos:
+            return
+        exemplos = "; ".join(repr(i) for i in invalidos[:_EXEMPLOS_INVALIDOS])
+        if not force and len(invalidos) / total > max_invalidos:
+            raise ValueError(
+                f"{filename}: {len(invalidos)} de {total} ponto(s) com data ou valor "
+                f"inválido, acima do limite de {max_invalidos:.1%} (arquivo estragado "
+                f"ou formato novo da fonte?); nada foi carregado. Exemplos: "
+                f"{exemplos}. Use --force para carregar sem eles."
+            )
+        logger.warning(
+            "%s: %d de %d ponto(s) com data ou valor inválido não foram carregados; "
+            "exemplos: %s",
+            filename,
+            len(invalidos),
+            total,
+            exemplos,
+        )
 
     @staticmethod
     def _sem_repeticao(

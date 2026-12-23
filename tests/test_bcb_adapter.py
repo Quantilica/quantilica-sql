@@ -394,3 +394,161 @@ def test_pg_atomico_erro_no_meio_deixa_banco_e_ledger_como_estavam(tmp_path, pg)
         bcb_mod.copy_from_rows = original
     assert conn.execute(ledger).fetchone() == (1,)
     assert _linhas(conn, schema) == linhas_antes
+
+
+# --------------------------------------------------------------------------
+# ETL-16: ponto de data ou valor inválido não some em silêncio
+# --------------------------------------------------------------------------
+def _carrega_capturando(adapter, conn, arq, **kwargs):
+    """Carrega ``arq`` e devolve ``(linhas, linhas_enviadas_ao_banco)``."""
+    enviadas: list[tuple] = []
+    original = adapter._aplicar_revisao
+
+    def espiao(c, rows):
+        enviadas.extend(rows)
+        return original(c, rows)
+
+    adapter._aplicar_revisao = espiao
+    return adapter.load(conn, arq, **kwargs), enviadas
+
+
+def _serie_longa(invalidos: list[dict], n: int = 300) -> list[dict]:
+    validos = [
+        _ponto(f"{1 + i % 28:02d}/{1 + (i // 28) % 12:02d}/{2000 + i // 336}", "1.5")
+        for i in range(n)
+    ]
+    return validos + invalidos
+
+
+def test_invalidos_abaixo_do_limite_sao_contados_avisados_e_vao_ao_ledger(
+    tmp_path, caplog
+):
+    arq = _grava(
+        tmp_path,
+        SNAP_20_11,
+        _serie_longa([_ponto("data-ruim", "1"), _ponto("01/01/2030", "abc")]),
+    )
+    state = MockDbState()
+    adapter = BcbAdapter()
+    with caplog.at_level("WARNING"):
+        _, enviadas = _carrega_capturando(adapter, state.make_conn(), arq)
+
+    assert len(enviadas) == 300  # o ponto de valor ilegível também não entra
+    assert adapter.descartados == 2
+    avisos = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    resumo = [m for m in avisos if SNAP_20_11 in m and "inválido" in m]
+    assert len(resumo) == 1
+    assert "data-ruim" in resumo[0] and "2 de 302" in resumo[0]
+    metadados = json.loads(state.recorded[-1][5])
+    assert metadados["descartados"] == 2
+
+
+def test_arquivo_valido_nao_descarta_nada(tmp_path):
+    arq = _grava(tmp_path, SNAP_20_11, DADOS_20_11)
+    state = MockDbState()
+    adapter = BcbAdapter()
+    _carrega_capturando(adapter, state.make_conn(), arq)
+    assert adapter.descartados == 0
+    assert json.loads(state.recorded[-1][5])["descartados"] == 0
+
+
+def test_valor_vazio_continua_sendo_nulo_e_nao_conta_como_invalido(tmp_path):
+    arq = _grava(
+        tmp_path,
+        SNAP_20_11,
+        [_ponto("01/09/2026", ""), {"data": "01/10/2026", "valor": None}],
+    )
+    adapter = BcbAdapter()
+    _, enviadas = _carrega_capturando(adapter, MockDbState().make_conn(), arq)
+    assert [(r[1], r[3]) for r in enviadas] == [
+        (dt.date(2026, 9, 1), None),
+        (dt.date(2026, 10, 1), None),
+    ]
+    assert adapter.descartados == 0
+
+
+def test_invalidos_acima_do_limite_recusam_o_arquivo_com_mensagem_que_diz_onde(
+    tmp_path,
+):
+    arq = _grava(
+        tmp_path,
+        SNAP_20_11,
+        _serie_longa([_ponto("lixo", "1")] * 4),  # 4 de 304 > 1%
+    )
+    state = MockDbState()
+    with pytest.raises(ValueError) as exc:
+        BcbAdapter().load(state.make_conn(), arq)
+    msg = str(exc.value)
+    assert SNAP_20_11 in msg and "4 de 304" in msg and "lixo" in msg
+    assert "--force" in msg
+    assert state.recorded == []  # nada no ledger
+
+
+def test_force_carrega_mesmo_acima_do_limite(tmp_path):
+    arq = _grava(tmp_path, SNAP_20_11, _serie_longa([_ponto("lixo", "1")] * 4))
+    adapter = BcbAdapter()
+    state = MockDbState()
+    _, enviadas = _carrega_capturando(adapter, state.make_conn(), arq, force=True)
+    assert len(enviadas) == 300
+    assert adapter.descartados == 4
+    assert len(state.recorded) == 1
+
+
+def test_limite_e_configuravel(tmp_path):
+    arq = _grava(tmp_path, SNAP_20_11, _serie_longa([_ponto("lixo", "1")]))
+    with pytest.raises(ValueError, match="limite"):
+        BcbAdapter().load(MockDbState().make_conn(), arq, max_invalidos=0.0)
+    state = MockDbState()
+    BcbAdapter().load(state.make_conn(), arq, max_invalidos=0.5)
+    assert len(state.recorded) == 1
+
+
+def test_item_sem_forma_de_ponto_conta_como_invalido(tmp_path):
+    arq = _grava(tmp_path, SNAP_20_11, _serie_longa(["texto", [1, 2, 3, 4]]))  # type: ignore[list-item]
+    adapter = BcbAdapter()
+    _carrega_capturando(adapter, MockDbState().make_conn(), arq)
+    assert adapter.descartados == 2
+
+
+def test_virgula_decimal_com_ponto_de_milhar_e_lida_nao_vira_nulo(tmp_path):
+    arq = _grava(
+        tmp_path,
+        SNAP_20_11,
+        [
+            _ponto("01/09/2026", "1.234,56"),
+            _ponto("01/10/2026", "0,5"),
+            _ponto("01/11/2026", "1,234.56"),
+            _ponto("01/12/2026", "1.5"),
+        ],
+    )
+    adapter = BcbAdapter()
+    _, enviadas = _carrega_capturando(adapter, MockDbState().make_conn(), arq)
+    assert [r[3] for r in enviadas] == [
+        Decimal("1234.56"),
+        Decimal("0.5"),
+        Decimal("1234.56"),
+        Decimal("1.5"),
+    ]
+    assert adapter.descartados == 0
+
+
+def test_cli_informa_os_descartados(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from quantilica_sql import cli
+
+    arq = _grava(tmp_path, SNAP_20_11, _serie_longa([_ponto("lixo", "1")]))
+    state = MockDbState()
+    conn = state.make_conn()
+
+    class _Ctx:
+        def __enter__(self):
+            return conn
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(cli, "get_connection", lambda **kw: _Ctx())
+    res = CliRunner().invoke(cli.app, ["load", "bcb", "-s", str(arq)])
+    assert res.exit_code == 0, res.output
+    assert "1 ponto(s) com data ou valor inválido" in res.output
