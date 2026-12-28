@@ -5,7 +5,7 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
-## [Não lançado]
+## [0.5.0] - 2026-12-28
 
 ### Adicionado
 - **Índice em `_arquivo` nas tabelas dos adaptadores.** `ensure_table_with_schema_evolution` cria `<tabela>_arquivo_idx` (`CREATE INDEX IF NOT EXISTS`; nome cortado e com hash curto quando passa de 63 bytes) ao criar a tabela ou ao garanti-la, inclusive nas que já existem: a próxima carga as indexa, sem migração manual. A recarga de um arquivo (`DELETE ... WHERE _arquivo = ...`) deixa de varrer a tabela inteira. Em tabela grande que ainda não tem o índice, a primeira carga paga a criação dele.
@@ -18,6 +18,7 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 - Docstring e comentários deixam de citar scripts e decisões de repositórios privados; o texto explica o porquê por si.
 - README: avisa que os adaptadores `rfb`, `pdet`, `rtn`, `datasus` e `tesouro-direto` estão congelados e lista os comandos que faltavam (`validate`, `compare`, `scaffold`, `tablespaces`, `maintenance`, `plugin remove`).
 - Testes: o arquivo de fixture é escolhido com `sorted()` e asserção de unicidade (`unico`, em `tests/_sidra_fixtures.py`), não o primeiro que o `glob` devolver.
+- Desenvolvimento: verificação de tipos (`pyright`, modo básico) entre as dependências de desenvolvimento, teto de complexidade das funções no `ruff` (o que já passava do limite fica listado e só pode diminuir) e o Python 3.14 nos classificadores do pacote. Não muda o comportamento.
 
 ## [0.4.1] - 2026-11-26
 
