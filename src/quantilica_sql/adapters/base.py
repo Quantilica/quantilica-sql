@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import time
@@ -26,6 +27,24 @@ from quantilica_sql.core.txscope import commit_if_standalone
 from quantilica_sql.database import ensure_schema
 
 logger = logging.getLogger("quantilica_sql.adapters.base")
+
+_PG_IDENT_MAX_BYTES = 63
+
+
+def source_index_name(table_name: str) -> str:
+    """Nome determinístico do índice em ``_arquivo``, dentro do limite do PostgreSQL.
+
+    ``<tabela>_arquivo_idx``; se passar de 63 bytes, a tabela é cortada e entra um
+    hash curto do nome inteiro, para que tabelas de mesmo prefixo não colidam.
+    """
+    name = f"{table_name}_arquivo_idx"
+    if len(name.encode()) <= _PG_IDENT_MAX_BYTES:
+        return name
+    digest = hashlib.sha256(table_name.encode()).hexdigest()[:8]
+    suffix = f"_{digest}_arquivo_idx"
+    room = _PG_IDENT_MAX_BYTES - len(suffix)
+    head = table_name.encode()[:room].decode(errors="ignore")
+    return head + suffix
 
 
 class BaseSourceAdapter(ABC):
@@ -188,9 +207,33 @@ class BaseSourceAdapter(ABC):
                             sql.Identifier(table_name),
                         )
                     )
+            if add_source_col:
+                self._ensure_source_index(cur, table_name)
 
         commit_if_standalone(conn)
         return norm_cols
+
+    def _ensure_source_index(self, cur: psycopg.Cursor, table_name: str) -> None:
+        """Garante o índice em ``_arquivo``, que a recarga por arquivo usa no DELETE.
+
+        Consulta o catálogo antes de criar: o papel que só carrega dados (sem posse
+        da tabela) não pode nem rodar o ``IF NOT EXISTS`` e não precisa, quando o
+        índice já existe. Tabelas antigas ganham o índice na primeira carga.
+        """
+        index_name = source_index_name(table_name)
+        cur.execute(
+            "SELECT 1 FROM pg_indexes WHERE schemaname = %s AND indexname = %s",
+            (self.schema, index_name),
+        )
+        if cur.fetchone() is not None:
+            return
+        cur.execute(
+            sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {}.{} (_arquivo)").format(
+                sql.Identifier(index_name),
+                sql.Identifier(self.schema),
+                sql.Identifier(table_name),
+            )
+        )
 
     def is_file_already_loaded(
         self,

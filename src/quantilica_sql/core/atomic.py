@@ -113,6 +113,8 @@ def tagged_copy_target(
             (scope.filename,),
         )
         result["rows"] = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+        if result["rows"]:
+            scope.changed.add(table)
         cur.execute(sql.SQL("DROP TABLE {}").format(sql.Identifier(_STAGING_TABLE)))
 
 
@@ -143,7 +145,11 @@ def _previous_load(
 
 
 def _delete_previous(
-    conn: psycopg.Connection, schema: str, tables: set[str], filename: str
+    conn: psycopg.Connection,
+    schema: str,
+    tables: set[str],
+    filename: str,
+    changed: set[str] | None = None,
 ) -> int:
     deleted = 0
     for table in sorted(tables):
@@ -156,8 +162,29 @@ def _delete_previous(
                 ),
                 (filename,),
             )
-            deleted += cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+            removed = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+        deleted += removed
+        if removed and changed is not None:
+            changed.add(table)
     return deleted
+
+
+def _analyze(conn: psycopg.Connection, schema: str, tables: set[str]) -> None:
+    """``ANALYZE`` nas tabelas que a carga mudou, já depois do commit dela.
+
+    Sem isso o planejador só vê a carga quando o autovacuum passa, minutos depois.
+    É otimização: papel sem posse da tabela ou erro aqui não desfaz nem reprova
+    uma carga já gravada.
+    """
+    for table in sorted(tables):
+        try:
+            conn.execute(sql.SQL("ANALYZE {}").format(sql.Identifier(schema, table)))
+            if not conn.autocommit:
+                conn.commit()
+        except psycopg.Error as exc:
+            if not conn.autocommit:
+                conn.rollback()
+            logger.warning("ANALYZE de %s.%s não rodou: %s", schema, table, exc)
 
 
 @contextlib.contextmanager
@@ -188,7 +215,8 @@ def atomic_file_load(
     if ACTIVE.get() is not None:
         raise RuntimeError("atomic_file_load não pode ser aninhado")
     ensure_tracker_table(conn, schema)
-    token = ACTIVE.set(Scope(schema, filename, sha256))
+    scope = Scope(schema, filename, sha256)
+    token = ACTIVE.set(scope)
     try:
         with conn.transaction():
             if replace:
@@ -197,7 +225,9 @@ def atomic_file_load(
                     rows, tables = previous
                     if table:
                         tables.add(table)
-                    deleted = _delete_previous(conn, schema, tables, filename)
+                    deleted = _delete_previous(
+                        conn, schema, tables, filename, scope.changed
+                    )
                     if rows and deleted == 0:
                         raise LegacyLoadError(
                             f"{schema}: o ledger registra {rows} linhas para "
@@ -211,3 +241,4 @@ def atomic_file_load(
     # (implícita) ainda está aberta e precisa do commit explícito.
     if not conn.autocommit:
         conn.commit()
+    _analyze(conn, schema, scope.changed)

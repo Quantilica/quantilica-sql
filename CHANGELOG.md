@@ -7,6 +7,10 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Não lançado]
 
+### Adicionado
+- **Índice em `_arquivo` nas tabelas dos adaptadores.** `ensure_table_with_schema_evolution` cria `<tabela>_arquivo_idx` (`CREATE INDEX IF NOT EXISTS`; nome cortado e com hash curto quando passa de 63 bytes) ao criar a tabela ou ao garanti-la, inclusive nas que já existem: a próxima carga as indexa, sem migração manual. A recarga de um arquivo (`DELETE ... WHERE _arquivo = ...`) deixa de varrer a tabela inteira. Em tabela grande que ainda não tem o índice, a primeira carga paga a criação dele.
+- **`ANALYZE` ao fim da carga.** Depois do commit de `atomic_file`, as tabelas em que a carga inseriu ou apagou linhas são analisadas, e o planejador passa a enxergar a carga sem esperar o autovacuum. Carga pulada (mesmo hash) não analisa. Falha no `ANALYZE` (por exemplo, papel sem posse da tabela) vira aviso e não desfaz a carga.
+
 ### Corrigido
 - **BCB SGS: ponto de data ou valor inválido deixa de sumir em silêncio.** O adaptador `bcb` conta os pontos que não consegue ler (data ilegível ou ausente, valor preenchido que não se interpreta, item sem forma de ponto), avisa por arquivo com a contagem e exemplos, grava `descartados` nos metadados do ledger, expõe a soma em `BcbAdapter.descartados` e a CLI a informa ao final. Se mais de 1% dos pontos de um arquivo forem inválidos (`max_invalidos=` no `load` muda o limite), o arquivo é recusado antes de tocar o banco e o ledger; `--force` carrega sem os inválidos. Antes, o valor ilegível virava `NULL` (e podia desativar o valor bom de uma carga anterior na revisão); agora o ponto não entra. `1.234,56` e `1,234.56` passam a ser lidos como 1234.56, em vez de virarem `NULL`.
 

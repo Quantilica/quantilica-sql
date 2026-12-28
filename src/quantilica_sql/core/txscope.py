@@ -10,12 +10,17 @@ import psycopg
 
 @dataclass
 class Scope:
-    """Carga atômica em curso: o schema, o arquivo e as tabelas que ela tocou."""
+    """Carga atômica em curso: o schema, o arquivo e as tabelas que ela tocou.
+
+    ``changed`` guarda as tabelas em que a carga inseriu ou apagou linhas: são as
+    que merecem ``ANALYZE`` depois do commit.
+    """
 
     schema: str
     filename: str
     sha256: str | None = None
     touched: set[str] = field(default_factory=set)
+    changed: set[str] = field(default_factory=set)
 
 
 ACTIVE: contextvars.ContextVar[Scope | None] = contextvars.ContextVar(
